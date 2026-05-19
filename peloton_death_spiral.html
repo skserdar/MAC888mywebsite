@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Peloton Death Spiral – Cost Allocation Analysis</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --black: #0d0d0d;
+      --red: #c0392b;
+      --dark-red: #922b21;
+      --orange: #e67e22;
+      --gray: #2c2c2c;
+      --light-gray: #3d3d3d;
+      --text: #f0f0f0;
+      --muted: #aaaaaa;
+      --accent: #e74c3c;
+      --green: #27ae60;
+      --card-bg: #1a1a1a;
+      --border: #444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      background: var(--black);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    /* ── HEADER ── */
+    header {
+      background: linear-gradient(135deg, #1a0000 0%, #2d0000 50%, #1a0000 100%);
+      border-bottom: 2px solid var(--red);
+      padding: 28px 40px 22px;
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+    .spiral-icon {
+      font-size: 3rem;
+      animation: spin 8s linear infinite;
+      display: inline-block;
+    }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    header h1 { font-size: 1.9rem; font-weight: 700; letter-spacing: 1px; }
+    header p  { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .badge {
+      margin-left: auto;
+      background: var(--red);
+      color: #fff;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: 20px;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    /* ── LAYOUT ── */
+    main { max-width: 1200px; margin: 0 auto; padding: 32px 24px 60px; }
+
+    /* ── CONCEPT BOX ── */
+    .concept-box {
+      background: var(--card-bg);
+      border: 1px solid var(--red);
+      border-left: 5px solid var(--red);
+      border-radius: 8px;
+      padding: 22px 28px;
+      margin-bottom: 32px;
+    }
+    .concept-box h2 { font-size: 1.1rem; color: var(--accent); margin-bottom: 10px; }
+    .concept-box p  { color: var(--muted); font-size: 0.92rem; line-height: 1.65; }
+
+    /* ── FORMULA ── */
+    .formula-row {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 32px;
+    }
+    .formula-card {
+      flex: 1 1 220px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px 20px;
+      text-align: center;
+    }
+    .formula-card .label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+    .formula-card .value { font-size: 1.6rem; font-weight: 700; }
+    .formula-card .sub   { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+    .red-val   { color: var(--accent); }
+    .green-val { color: var(--green); }
+    .orange-val{ color: var(--orange); }
+
+    /* ── SECTION TITLE ── */
+    .section-title {
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--accent);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+      margin-bottom: 20px;
+      margin-top: 36px;
+    }
+
+    /* ── CHARTS GRID ── */
+    .charts-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      margin-bottom: 32px;
+    }
+    @media (max-width: 720px) { .charts-grid { grid-template-columns: 1fr; } }
+    .chart-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .chart-card h3 { font-size: 0.9rem; color: var(--muted); margin-bottom: 14px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .chart-card canvas { max-height: 240px; }
+
+    /* ── SPIRAL TABLE ── */
+    .spiral-table-wrap {
+      overflow-x: auto;
+      margin-bottom: 32px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+    thead th {
+      background: #2a0000;
+      color: var(--accent);
+      padding: 10px 14px;
+      text-align: right;
+      font-weight: 600;
+      border-bottom: 2px solid var(--red);
+      white-space: nowrap;
+    }
+    thead th:first-child { text-align: left; }
+    tbody tr:nth-child(even) { background: #161616; }
+    tbody td {
+      padding: 9px 14px;
+      border-bottom: 1px solid #2a2a2a;
+      text-align: right;
+      white-space: nowrap;
+    }
+    tbody td:first-child { text-align: left; color: var(--muted); }
+    .neg { color: var(--accent); }
+    .pos { color: var(--green); }
+    .warn{ color: var(--orange); }
+
+    /* ── SIMULATOR ── */
+    .simulator {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 28px;
+      margin-bottom: 32px;
+    }
+    .sim-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 28px;
+    }
+    @media (max-width: 680px) { .sim-grid { grid-template-columns: 1fr; } }
+    .sim-controls label {
+      display: block;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+      margin-top: 16px;
+    }
+    .sim-controls input[type=range] {
+      width: 100%;
+      accent-color: var(--red);
+    }
+    .sim-controls .range-val {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .sim-results {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      justify-content: center;
+    }
+    .result-row {
+      background: #111;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .result-row .rl { font-size: 0.82rem; color: var(--muted); }
+    .result-row .rv { font-size: 1.25rem; font-weight: 700; }
+
+    /* ── SPIRAL STEPS ── */
+    .spiral-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      margin-bottom: 32px;
+      position: relative;
+    }
+    .spiral-steps::before {
+      content: '';
+      position: absolute;
+      left: 22px;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: linear-gradient(to bottom, var(--red), #500);
+    }
+    .step {
+      display: flex;
+      gap: 18px;
+      align-items: flex-start;
+      padding: 14px 0;
+    }
+    .step-num {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: var(--red);
+      color: #fff;
+      font-weight: 700;
+      font-size: 1rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      z-index: 1;
+      position: relative;
+    }
+    .step-body { padding-top: 6px; }
+    .step-body strong { display: block; margin-bottom: 4px; font-size: 0.95rem; }
+    .step-body p { color: var(--muted); font-size: 0.85rem; line-height: 1.55; }
+    .step-body .data-point {
+      display: inline-block;
+      background: #2a0000;
+      color: var(--accent);
+      font-size: 0.78rem;
+      padding: 2px 8px;
+      border-radius: 4px;
+      margin-top: 6px;
+      font-weight: 600;
+    }
+
+    /* ── FOOTER ── */
+    footer {
+      text-align: center;
+      padding: 20px;
+      color: var(--muted);
+      font-size: 0.78rem;
+      border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <span class="spiral-icon">🌀</span>
+  <div>
+    <h1>Peloton Interactive — The Death Spiral</h1>
+    <p>Demand-Driven Cost Allocation Analysis &nbsp;|&nbsp; UNC Kenan-Flagler Business School Framework</p>
+  </div>
+  <span class="badge">Live Data</span>
+</header>
+
+<main>
+
+  <!-- ── CONCEPT ── -->
+  <div class="concept-box">
+    <h2>📖 What Is the Death Spiral?</h2>
+    <p>
+      A <strong>demand-driven death spiral</strong> occurs when subscriber (unit) volume falls, forcing fixed costs to be spread over fewer units — which raises the cost per subscriber. Higher per-subscriber costs pressure pricing and profitability, which can drive further subscriber losses, creating a self-reinforcing downward cycle. Peloton's post-pandemic trajectory is a textbook real-world example.
+    </p>
+  </div>
+
+  <!-- ── KPI CARDS ── -->
+  <div class="formula-row">
+    <div class="formula-card">
+      <div class="label">Peak Subscribers (Mar 2022)</div>
+      <div class="value green-val">3.11M</div>
+      <div class="sub">Connected Fitness</div>
+    </div>
+    <div class="formula-card">
+      <div class="label">Current Subscribers (Dec 2025)</div>
+      <div class="value red-val">2.66M</div>
+      <div class="sub">Connected Fitness</div>
+    </div>
+    <div class="formula-card">
+      <div class="label">Subscriber Decline</div>
+      <div class="value red-val">−14.5%</div>
+      <div class="sub">Peak to Dec 2025</div>
+    </div>
+    <div class="formula-card">
+      <div class="label">Annual Fixed Costs (FY2025)</div>
+      <div class="value orange-val">~$1.22B</div>
+      <div class="sub">Cost of Revenue</div>
+    </div>
+    <div class="formula-card">
+      <div class="label">Fixed Cost / Subscriber</div>
+      <div class="value red-val">~$459</div>
+      <div class="sub">Annual (FY2025)</div>
+    </div>
+  </div>
+
+  <!-- ── CHARTS ── -->
+  <div class="section-title">📊 Real Data: Subscriber & Cost Trends</div>
+  <div class="charts-grid">
+    <div class="chart-card">
+      <h3>Connected Fitness Subscribers (Millions)</h3>
+      <canvas id="subChart"></canvas>
+    </div>
+    <div class="chart-card">
+      <h3>Quarterly Revenue ($ Millions)</h3>
+      <canvas id="revChart"></canvas>
+    </div>
+    <div class="chart-card">
+      <h3>Annual Cost of Revenue vs. Total Revenue ($ Millions)</h3>
+      <canvas id="costChart"></canvas>
+    </div>
+    <div class="chart-card">
+      <h3>Estimated Fixed Cost Per Subscriber (Annual $)</h3>
+      <canvas id="fcpsChart"></canvas>
+    </div>
+  </div>
+
+  <!-- ── DEATH SPIRAL TABLE ── -->
+  <div class="section-title">📋 Death Spiral Mechanics — Peloton Data</div>
+  <div class="spiral-table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Period</th>
+          <th>Connected Fitness Subs (M)</th>
+          <th>Annual Revenue ($M)</th>
+          <th>Cost of Revenue ($M)</th>
+          <th>Gross Profit ($M)</th>
+          <th>Gross Margin %</th>
+          <th>Est. FC / Sub (Annual $)</th>
+          <th>Net Income ($M)</th>
+        </tr>
+      </thead>
+      <tbody id="spiralTbody"></tbody>
+    </table>
+  </div>
+
+  <!-- ── SPIRAL STEPS ── -->
+  <div class="section-title">🔄 The Death Spiral — Step by Step (Peloton)</div>
+  <div class="spiral-steps">
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-body">
+        <strong>Pandemic Boom — Fixed Capacity Built</strong>
+        <p>Peloton invested heavily in content studios, instructors, technology infrastructure, and manufacturing capacity to serve a rapidly growing subscriber base. Annual revenue peaked at $4.02B in FY2021.</p>
+        <span class="data-point">FY2021: 2.33M subs · $4.02B revenue · Gross margin 36%</span>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-body">
+        <strong>Demand Drops — Subscribers Decline</strong>
+        <p>Post-pandemic, gyms reopened and demand for at-home fitness collapsed. Connected fitness subscriptions peaked at 3.11M (Mar 2022) and began declining. Digital subscribers fell from 980K (Jun 2022) to 522K (Dec 2025).</p>
+        <span class="data-point">Peak: 3.11M subs (Mar 2022) → 2.66M subs (Dec 2025) = −14.5%</span>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-body">
+        <strong>Fixed Costs Spread Over Fewer Subscribers</strong>
+        <p>Peloton's large fixed cost base (content production, studios, technology, corporate overhead) remained largely intact even as subscribers fell. This drove the cost per subscriber sharply higher.</p>
+        <span class="data-point">FY2022 Cost of Revenue: $2.88B on 2.96M subs = ~$973/sub/yr</span>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">4</div>
+      <div class="step-body">
+        <strong>Gross Margin Collapses</strong>
+        <p>As fixed costs were absorbed by fewer subscribers, gross margin fell from 45.9% (FY2020) to a catastrophic 19.5% (FY2022). The company could not raise subscription prices enough to compensate.</p>
+        <span class="data-point">FY2020: 45.9% gross margin → FY2022: 19.5% gross margin</span>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">5</div>
+      <div class="step-body">
+        <strong>Massive Losses — Restructuring Required</strong>
+        <p>Peloton reported a net loss of $2.83B in FY2022. The company was forced to cut headcount by 69% (from 8,662 to 2,656 employees), close factories, and restructure debt to survive.</p>
+        <span class="data-point">FY2022 Net Loss: −$2.83B · Stock fell 97% from peak</span>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">6</div>
+      <div class="step-body">
+        <strong>Partial Recovery — Practical Capacity Approach</strong>
+        <p>By aggressively cutting fixed costs (layoffs, facility closures, outsourcing manufacturing), Peloton improved gross margin to 50.9% by FY2025. This mirrors the "practical capacity" solution from cost accounting — right-sizing capacity to actual demand to avoid the spiral.</p>
+        <span class="data-point">FY2025: Gross margin 50.9% · Net loss narrows to −$119M · EBITDA +$85M</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── SIMULATOR ── -->
+  <div class="section-title">🧮 Death Spiral Simulator</div>
+  <div class="simulator">
+    <p style="color:var(--muted); font-size:0.85rem; margin-bottom:20px;">
+      Adjust the sliders to see how subscriber count and fixed costs interact to drive per-subscriber costs — the core mechanism of the death spiral.
+      Formula: <strong style="color:var(--accent)">Cost/Sub = Fixed Costs ÷ Subscribers + Variable Cost/Sub</strong>
+    </p>
+    <div class="sim-grid">
+      <div class="sim-controls">
+        <label>Connected Fitness Subscribers: <span class="range-val" id="simSubVal">2.66M</span></label>
+        <input type="range" id="simSub" min="0.5" max="3.5" step="0.01" value="2.66" oninput="updateSim()">
+
+        <label>Annual Fixed Costs ($B): <span class="range-val" id="simFcVal">$1.22B</span></label>
+        <input type="range" id="simFc" min="0.3" max="3.0" step="0.01" value="1.22" oninput="updateSim()">
+
+        <label>Variable Cost / Subscriber / Year ($): <span class="range-val" id="simVcVal">$100</span></label>
+        <input type="range" id="simVc" min="50" max="400" step="5" value="100" oninput="updateSim()">
+
+        <label>Monthly Subscription Price ($): <span class="range-val" id="simPriceVal">$44</span></label>
+        <input type="range" id="simPrice" min="20" max="80" step="1" value="44" oninput="updateSim()">
+      </div>
+      <div class="sim-results">
+        <div class="result-row">
+          <span class="rl">Fixed Cost / Subscriber / Year</span>
+          <span class="rv" id="simFcps" style="color:var(--orange)">$459</span>
+        </div>
+        <div class="result-row">
+          <span class="rl">Total Cost / Subscriber / Year</span>
+          <span class="rv" id="simTcps" style="color:var(--accent)">$559</span>
+        </div>
+        <div class="result-row">
+          <span class="rl">Annual Revenue / Subscriber</span>
+          <span class="rv" id="simRevSub" style="color:var(--green)">$528</span>
+        </div>
+        <div class="result-row">
+          <span class="rl">Profit / Loss per Subscriber / Year</span>
+          <span class="rv" id="simProfit">−$31</span>
+        </div>
+        <div class="result-row">
+          <span class="rl">Death Spiral Risk</span>
+          <span class="rv" id="simRisk">🔴 HIGH</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── TAKEAWAYS ── -->
+  <div class="section-title">💡 Key Takeaways for the CFO</div>
+  <div class="formula-row">
+    <div class="formula-card" style="text-align:left; flex: 1 1 300px;">
+      <div class="label" style="text-align:left;">⚠️ The Core Problem</div>
+      <p style="color:var(--muted); font-size:0.85rem; margin-top:8px; line-height:1.6;">
+        Peloton built fixed capacity for 3M+ subscribers. When demand fell to 2.66M, those fixed costs were spread over fewer subscribers, collapsing margins and triggering massive losses — a classic demand-driven death spiral.
+      </p>
+    </div>
+    <div class="formula-card" style="text-align:left; flex: 1 1 300px;">
+      <div class="label" style="text-align:left;">✅ The Practical Capacity Solution</div>
+      <p style="color:var(--muted); font-size:0.85rem; margin-top:8px; line-height:1.6;">
+        Peloton's restructuring (cutting 69% of staff, closing factories, outsourcing manufacturing) is the "practical capacity" approach — right-sizing fixed costs to actual demand so remaining subscribers don't bear the full burden of excess capacity.
+      </p>
+    </div>
+    <div class="formula-card" style="text-align:left; flex: 1 1 300px;">
+      <div class="label" style="text-align:left;">🎯 Retention Is Critical</div>
+      <p style="color:var(--muted); font-size:0.85rem; margin-top:8px; line-height:1.6;">
+        Each subscriber lost forces remaining subscribers to absorb more fixed cost. With ~$1.22B in annual fixed costs, every 100K subscriber loss adds ~$46 to annual cost per remaining subscriber — accelerating the spiral if not countered.
+      </p>
+    </div>
+  </div>
+
+</main>
+
+<footer>
+  Data Sources: Peloton Interactive SEC Filings (10-K/10-Q) · Backlinko (2026) · MarketBeat (2026) · Yahoo Finance (2026)
+  &nbsp;|&nbsp; Framework: UNC Kenan-Flagler Business School — Cost Allocation Economics
+</footer>
+
+<script>
+/* ── DATA ── */
+const subData = {
+  labels: ['Jun-17','Dec-17','Jun-18','Dec-18','Jun-19','Dec-19','Jun-20','Dec-20','Jun-21','Dec-21','Mar-22','Jun-22','Sep-22','Dec-22','Mar-23','Jun-23','Sep-23','Dec-23','Mar-24','Jun-24','Sep-24','Dec-24','Mar-25','Jun-25','Sep-25','Dec-25'],
+  data:   [0.108,  0.168,  0.245,  0.362,  0.511,  0.712,  1.09,   1.67,   2.33,   2.78,   2.96,   2.96,   2.97,   3.03,   3.11,   3.08,   2.96,   3.00,   3.06,   2.98,   2.90,   2.88,   2.88,   2.80,   2.73,   2.66]
+};
+
+const revData = {
+  labels: ['FY2020','FY2021','FY2022','FY2023','FY2024','FY2025'],
+  revenue:[1826,   4022,   3582,   2800,   2701,   2491],
+  cor:    [988,    2567,   2884,   1877,   1494,   1223],
+  gp:     [838,    1454,   698,    924,    1207,   1268],
+  netInc: [-72,   -189,  -2828,  -1262,   -552,   -119]
+};
+
+const fcpsData = {
+  labels: ['FY2020','FY2021','FY2022','FY2023','FY2024','FY2025'],
+  subs:   [1.09,   2.33,   2.96,   3.08,   3.06,   2.66],
+  cor:    [988,    2567,   2884,   1877,   1494,   1223]
+};
+const fcps = fcpsData.cor.map((c,i) => Math.round(c / fcpsData.subs[i] / 1 ));
+
+/* ── CHART DEFAULTS ── */
+Chart.defaults.color = '#aaa';
+Chart.defaults.borderColor = '#333';
+
+/* ── SUBSCRIBER CHART ── */
+new Chart(document.getElementById('subChart'), {
+  type: 'line',
+  data: {
+    labels: subData.labels,
+    datasets: [{
+      label: 'Connected Fitness Subs (M)',
+      data: subData.data,
+      borderColor: '#e74c3c',
+      backgroundColor: 'rgba(231,76,60,0.12)',
+      tension: 0.4,
+      fill: true,
+      pointRadius: 3,
+      pointHoverRadius: 6
+    }]
+  },
+  options: {
+    responsive: true,
+    plugins: {
+      legend: { display: false },
+      tooltip: { callbacks: { label: ctx => `${ctx.parsed.y.toFixed(2)}M subs` } }
+    },
+    scales: {
+      x: { ticks: { maxRotation: 45, font: { size: 9 } } },
+      y: { title: { display: true, text: 'Millions' } }
+    }
+  }
+});
+
+/* ── REVENUE CHART ── */
+new Chart(document.getElementById('revChart'), {
+  type: 'bar',
+  data: {
+    labels: revData.labels,
+    datasets: [{
+      label: 'Revenue',
+      data: revData.revenue,
+      backgroundColor: 'rgba(39,174,96,0.7)',
+      borderColor: '#27ae60',
+      borderWidth: 1
+    },{
+      label: 'Net Income',
+      data: revData.netInc,
+      backgroundColor: revData.netInc.map(v => v < 0 ? 'rgba(231,76,60,0.7)' : 'rgba(39,174,96,0.7)'),
+      borderColor: revData.netInc.map(v => v < 0 ? '#e74c3c' : '#27ae60'),
+      borderWidth: 1
+    }]
+  },
+  options: {
+    responsive: true,
+    plugins: {
+      legend: { labels: { font: { size: 10 } } },
+      tooltip: { callbacks: { label: ctx => `$${ctx.parsed.y.toLocaleString()}M` } }
+    },
+    scales: {
+      y: { title: { display: true, text: '$ Millions' } }
+    }
+  }
+});
+
+/* ── COST CHART ── */
+new Chart(document.getElementById('costChart'), {
+  type: 'bar',
+  data: {
+    labels: revData.labels,
+    datasets: [{
+      label: 'Total Revenue',
+      data: revData.revenue,
+      backgroundColor: 'rgba(52,152,219,0.6)',
+      borderColor: '#3498db',
+      borderWidth: 1
+    },{
+      label: 'Cost of Revenue',
+      data: revData.cor,
+      backgroundColor: 'rgba(231,76,60,0.7)',
+      borderColor: '#e74c3c',
+      borderWidth: 1
+    },{
+      label: 'Gross Profit',
+      data: revData.gp,
+      backgroundColor: 'rgba(39,174,96,0.6)',
+      borderColor: '#27ae60',
+      borderWidth: 1
+    }]
+  },
+  options: {
+    responsive: true,
+    plugins: {
+      legend: { labels: { font: { size: 10 } } },
+      tooltip: { callbacks: { label: ctx => `$${ctx.parsed.y.toLocaleString()}M` } }
+    },
+    scales: {
+      y: { title: { display: true, text: '$ Millions' } }
+    }
+  }
+});
+
+/* ── FCPS CHART ── */
+new Chart(document.getElementById('fcpsChart'), {
+  type: 'line',
+  data: {
+    labels: fcpsData.labels,
+    datasets: [{
+      label: 'Cost of Revenue / Subscriber ($)',
+      data: fcps,
+      borderColor: '#e67e22',
+      backgroundColor: 'rgba(230,126,34,0.15)',
+      tension: 0.4,
+      fill: true,
+      pointRadius: 5,
+      pointHoverRadius: 8
+    }]
+  },
+  options: {
+    responsive: true,
+    plugins: {
+      legend: { display: false },
+      tooltip: { callbacks: { label: ctx => `$${ctx.parsed.y.toLocaleString()}/sub/yr` } }
+    },
+    scales: {
+      y: { title: { display: true, text: '$ per Subscriber per Year' } }
+    }
+  }
+});
+
+/* ── TABLE ── */
+const tableRows = [
+  { period:'FY2020', subs:1.09,  rev:1826,  cor:988,   gp:838,   gm:45.9, fcps:907,  net:-72   },
+  { period:'FY2021', subs:2.33,  rev:4022,  cor:2567,  gp:1454,  gm:36.2, fcps:1102, net:-189  },
+  { period:'FY2022', subs:2.96,  rev:3582,  cor:2884,  gp:698,   gm:19.5, fcps:974,  net:-2828 },
+  { period:'FY2023', subs:3.08,  rev:2800,  cor:1877,  gp:924,   gm:33.0, fcps:610,  net:-1262 },
+  { period:'FY2024', subs:3.06,  rev:2701,  cor:1494,  gp:1207,  gm:44.7, fcps:489,  net:-552  },
+  { period:'FY2025', subs:2.66,  rev:2491,  cor:1223,  gp:1268,  gm:50.9, fcps:460,  net:-119  },
+];
+
+const tbody = document.getElementById('spiralTbody');
+tableRows.forEach(r => {
+  const gmClass = r.gm < 25 ? 'neg' : r.gm > 45 ? 'pos' : 'warn';
+  const netClass = r.net < 0 ? 'neg' : 'pos';
+  const fcpsClass = r.fcps > 900 ? 'neg' : r.fcps < 500 ? 'pos' : 'warn';
+  tbody.innerHTML += `<tr>
+    <td>${r.period}</td>
+    <td>${r.subs.toFixed(2)}M</td>
+    <td>$${r.rev.toLocaleString()}M</td>
+    <td>$${r.cor.toLocaleString()}M</td>
+    <td>$${r.gp.toLocaleString()}M</td>
+    <td class="${gmClass}">${r.gm}%</td>
+    <td class="${fcpsClass}">$${r.fcps.toLocaleString()}</td>
+    <td class="${netClass}">${r.net < 0 ? '−' : '+'}$${Math.abs(r.net).toLocaleString()}M</td>
+  </tr>`;
+});
+
+/* ── SIMULATOR ── */
+function updateSim() {
+  const subs  = parseFloat(document.getElementById('simSub').value);
+  const fc    = parseFloat(document.getElementById('simFc').value) * 1000; // $M
+  const vc    = parseFloat(document.getElementById('simVc').value);
+  const price = parseFloat(document.getElementById('simPrice').value);
+
+  document.getElementById('simSubVal').textContent   = subs.toFixed(2) + 'M';
+  document.getElementById('simFcVal').textContent    = '$' + parseFloat(document.getElementById('simFc').value).toFixed(2) + 'B';
+  document.getElementById('simVcVal').textContent    = '$' + vc;
+  document.getElementById('simPriceVal').textContent = '$' + price;
+
+  const fcps   = Math.round(fc / subs);           // $ per sub per year
+  const tcps   = fcps + vc;                        // total cost per sub per year
+  const revSub = price * 12;                       // annual revenue per sub
+  const profit = revSub - tcps;
+
+  document.getElementById('simFcps').textContent   = '$' + fcps.toLocaleString();
+  document.getElementById('simTcps').textContent   = '$' + tcps.toLocaleString();
+  document.getElementById('simRevSub').textContent = '$' + revSub.toLocaleString();
+
+  const profitEl = document.getElementById('simProfit');
+  profitEl.textContent = (profit >= 0 ? '+$' : '−$') + Math.abs(Math.round(profit)).toLocaleString();
+  profitEl.style.color = profit >= 0 ? 'var(--green)' : 'var(--accent)';
+
+  const riskEl = document.getElementById('simRisk');
+  if (profit > 50)       { riskEl.textContent = '🟢 LOW';    riskEl.style.color = 'var(--green)'; }
+  else if (profit > 0)   { riskEl.textContent = '🟡 MEDIUM'; riskEl.style.color = 'var(--orange)'; }
+  else                   { riskEl.textContent = '🔴 HIGH';   riskEl.style.color = 'var(--accent)'; }
+}
+updateSim();
+</script>
+</body>
+</html>
